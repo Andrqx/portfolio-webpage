@@ -9,11 +9,22 @@ export const profile = {
   ],
 };
 
-// Hero. `figure` is the picture drawn as dots behind your name: now your
-// photo on a patio at night, the whole scene, filling the screen.
+// Hero. `figure` is the picture drawn as dots behind your name: now the intro
+// clip (public/assets/intro/hero.mp4). You walk in from the right, look at the
+// visitor and shoo the screen away with a flick of the wrist, and at `swipeAt`
+// the hero is thrown off the screen and the page lands on the work reel. The
+// clip plays once per visit; after that, and for visitors who ask for reduced
+// motion, its last frame is the hero.
 //
-// To change the photo: put the new one at assets-src/hero-scene.webp (or .jpg,
-// .png; keep only one), run
+// To change the clip: replace public/assets/intro/hero.mp4 (16:9, no sound),
+// set `swipeAt` to the second your hand starts the flick, and set `face` to
+// where your head is once you stand still.
+//
+// To go back to the patio photo: set figure to "/images/home/hero.jpg", take
+// out `swipeAt`, and use face { x: 0.3057, y: 0.459, rx: 0.0475, ry: 0.067 },
+// focus [0.31, 0.35], span [0.1203, 0.8803] and textSide "right". To change
+// that photo: put the new one at assets-src/hero-scene.webp (or .jpg, .png;
+// keep only one), run
 //   node scripts/prepare-home-assets.mjs hero
 // and it rewrites public/images/home/hero.jpg. Then set `face` to where your
 // head is in the new picture, and `focus` to the part that should stay in view.
@@ -38,24 +49,21 @@ export const hero: {
   textSide?: "left" | "right";
   keyLow: number;
   keyHigh: number;
+  /** Only for a clip of you with a hand flick in it: the time of the flick, in seconds from the start. The clip then fills the screen like a whole photo and plays once per visit (after that its last frame stays up), and at this moment the page moves on to the work reel by itself. Leave it out for a photo or a looping clip. */
+  swipeAt?: number;
   /** Short line on the hero: on laptops on the right with textSide "left" (opposite your name), and under your name with textSide "right". Leave it empty to show nothing there. */
   line: string;
 } = {
-  figure: "/images/home/hero.jpg",
-  // The prepare script widens the photo by 12% on each side with a blurred
-  // continuation of its own edges, so a laptop shows more of it. These
-  // numbers are for that wider hero.jpg (the script prints how to convert
-  // them): measured on the photo itself, face was
-  // { x: 0.244, y: 0.459, rx: 0.0625, ry: 0.067 }.
-  face: { x: 0.3057, y: 0.459, rx: 0.0475, ry: 0.067 },
-  // The photo is taller than wide, so a laptop shows a band across it (about
-  // half its height on a 2:1 screen): this keeps the tops of the
-  // towers above your head. A phone shows the full height and about 60% of
-  // the width, with you a little left of centre and the street on the right
-  // (the blurred sides do not show there).
-  focus: [0.31, 0.35],
-  span: [0.1203, 0.8803],
-  // you are on the left of this photo, so your name goes over the city
+  figure: "/assets/intro/hero.mp4",
+  // the second in the clip where the hand starts the flick
+  swipeAt: 3.62,
+  // measured on the clip's last frame, where you stand still in the middle
+  face: { x: 0.5, y: 0.285, rx: 0.07, ry: 0.21 },
+  // The clip is 16:9. A laptop shows nearly all of it; a phone held upright
+  // shows a strip down the middle, about a quarter of its width, so you are
+  // only in view there once you reach the middle.
+  focus: [0.5, 0.3],
+  // your name goes over the empty space to the right of your head
   textSide: "right",
   keyLow: 0.06,
   keyHigh: 0.16,

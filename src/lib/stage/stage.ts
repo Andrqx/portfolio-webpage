@@ -31,6 +31,13 @@ export type StageAssets = {
   heroFocus?: [number, number];
   /** for a widened photo: where the real photo sits across the picture, 0..1 */
   heroSpan?: [number, number];
+  /**
+   * For a hero clip: seconds in where the hand swipes. Such a clip fills the
+   * hero card like a whole photo and plays once per arrival or reload (after
+   * that, and with reduced motion, its last frame is shown as a still). When
+   * it reaches this time with the visitor still at the top, `onSwipe` is called.
+   */
+  heroSwipeAt?: number;
   cards: CardArt[];
   /** paragraphs under the about heading: the about section is longer when there are some */
   aboutParagraphs?: number;
@@ -56,6 +63,27 @@ const WAKE_LIFE = 1100; // ms POST keeps distorting after the wake was last stam
 const VIDEO_RE = /\.(mp4|webm|mov|m4v)$/i;
 const ALPHA_RE = /\.(png|webp)$/i; // a cutout with its own transparency
 const SCENE_RE = /\.(jpe?g)$/i; // a whole photo with its background, filling the hero card
+// The hero clip (heroSwipeAt) plays when someone arrives on the home page from
+// outside the site, or reloads it. It does not play again while they move around
+// inside the site: coming back from another page, back and forward, or a link to
+// a section (#work, #about).
+let clipPlayed = false;
+const clipWanted = () => {
+  if (clipPlayed || location.hash) return false;
+  const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  if (!nav) return true;
+  if (nav.type === "back_forward") return false;
+  try {
+    // this document was loaded on another page, and the visitor walked here
+    if (new URL(nav.name).pathname !== location.pathname) return false;
+    if (nav.type === "reload") return true;
+    // a link on another page of this site
+    if (document.referrer && new URL(document.referrer).origin === location.origin) return false;
+  } catch {
+    /* not a URL: play */
+  }
+  return true;
+};
 const STEPS = [1, 1.5, 2, 3]; // scene texel size multipliers used when frames run slow
 
 type Program = { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null> };
@@ -119,6 +147,12 @@ export class Stage {
   private contactTexW = 1600;
   private contactTexH = 900;
   private video: HTMLVideoElement | null = null;
+  /** a hero clip that plays once: the hand swipe has been dealt with (it moved the page, or the visitor left the hero first) */
+  private swiped = false;
+  /** a hero clip that plays once: it is over (or is not played at all) and its last frame stays up */
+  private clipHeld = false;
+  // the hero clip plays on this load (see clipWanted)
+  private playClip = false;
 
   private raf = 0;
   private last = 0;
@@ -161,6 +195,7 @@ export class Stage {
     private assets: StageAssets,
     private onFrame: (f: FrameInfo) => void,
     private onReady: () => void = () => undefined,
+    private onSwipe: () => void = () => undefined,
   ) {
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false });
     if (!gl) throw new Error("WebGL2 is not available");
@@ -209,6 +244,16 @@ export class Stage {
     window.addEventListener("resize", this.onResize);
     window.addEventListener("scroll", this.onScroll, { passive: true });
     canvas.addEventListener("webglcontextlost", this.onLost);
+
+    // The hero clip is watched from the top of the page. A reload comes back at
+    // the old scroll position, so the page is put at the top before the scroll
+    // is read: a start further down would count as the visitor having left.
+    this.playClip =
+      assets.heroSwipeAt != null && VIDEO_RE.test(assets.heroMedia ?? "") && !this.reduced && clipWanted();
+    if (this.playClip) {
+      history.scrollRestoration = "manual";
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
 
     this.measureUnit();
     this.s = window.scrollY / this.unitPx;
@@ -517,21 +562,43 @@ export class Stage {
     // the fonts and the other pictures.
     if (a.heroMedia && VIDEO_RE.test(a.heroMedia)) {
       const v = document.createElement("video");
+      // a clip with a swipe time plays once; any other clip loops
+      const once = a.heroSwipeAt != null;
+      // With reduced motion, or for a visitor already inside the site, it is
+      // not played at all: its last frame is the hero, as a still.
+      const still = once && !this.playClip;
+      if (still) this.swiped = this.clipHeld = true;
       v.muted = true;
-      v.loop = true;
+      v.loop = !once;
       v.playsInline = true;
       v.preload = "auto";
       v.src = a.heroMedia;
       pending.push(
         new Promise<void>((resolve) => {
-          v.addEventListener("loadeddata", () => {
+          const show = () => {
             if (alive()) {
               this.heroAsp = v.videoWidth / Math.max(1, v.videoHeight);
               this.heroMode = 1;
               this.upload(this.texHero, v);
             }
             resolve();
-          });
+          };
+          v.addEventListener(
+            "loadeddata",
+            () => {
+              // a still: go to the last frame first, and show that
+              if (still && Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.05);
+              else show();
+            },
+            { once: true },
+          );
+          if (once) {
+            v.addEventListener("seeked", show);
+            v.addEventListener("ended", () => {
+              this.clipHeld = true;
+              show();
+            });
+          }
           v.addEventListener("error", () => {
             if (alive()) this.useMannequin();
             resolve();
@@ -539,7 +606,7 @@ export class Stage {
         }),
       );
       this.video = v;
-      v.play().catch(() => undefined);
+      if (!still) v.play().catch(() => undefined);
     } else if (a.heroMedia) {
       pending.push(
         loadImage(a.heroMedia)
@@ -752,10 +819,28 @@ export class Stage {
   private syncVideo(tl: Timeline) {
     const v = this.video;
     if (!v || this.heroMode < 1) return;
+    // a clip that plays once is over: its last frame is already up
+    if (this.clipHeld) return;
     const visible = tl.r < 1.3 && !this.reduced;
-    if (visible && v.paused) v.play().catch(() => undefined);
+    // not once it has ended: play() would start it again
+    if (visible && v.paused && !v.ended) v.play().catch(() => undefined);
     if (!visible && !v.paused) v.pause();
     if (visible && v.readyState >= 2) this.upload(this.texHero, v);
+
+    // The hand swipe in a clip that plays once. It only moves the page for a
+    // visitor who is still on the hero: one who scrolled away first keeps the
+    // page where they put it, and the clip just plays on.
+    const at = this.assets.heroSwipeAt;
+    if (at == null || this.swiped) return;
+    if (tl.r > 0.3) this.swiped = true;
+    else if (v.currentTime >= at) {
+      this.swiped = true;
+      this.onSwipe();
+    }
+    if (this.swiped) {
+      clipPlayed = true;
+      history.scrollRestoration = "auto";
+    }
   }
 
   private draw(tl: Timeline, dt: number, prevX = this.mouse.x, prevY = this.mouse.y) {
@@ -835,7 +920,7 @@ export class Stage {
       gl.uniform1f(u.uHeroMode, this.heroMode);
       gl.uniform1f(u.uHeroAsp, this.heroAsp);
       gl.uniform1f(u.uHeroAlpha, ALPHA_RE.test(a.heroMedia ?? "") ? 1 : 0);
-      gl.uniform1f(u.uHeroScene, !this.heroFailed && SCENE_RE.test(a.heroMedia ?? "") ? 1 : 0);
+      gl.uniform1f(u.uHeroScene, !this.heroFailed && (SCENE_RE.test(a.heroMedia ?? "") || a.heroSwipeAt != null) ? 1 : 0);
       gl.uniform2f(u.uFocus, a.heroFocus?.[0] ?? a.heroFace.x, a.heroFocus?.[1] ?? 0.5);
       gl.uniform2f(u.uSpan, a.heroSpan?.[0] ?? 0, a.heroSpan?.[1] ?? 1);
       gl.uniform2f(u.uKey, a.heroKey[0], a.heroKey[1]);
