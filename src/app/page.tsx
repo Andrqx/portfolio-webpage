@@ -52,6 +52,7 @@ export default function Home() {
         heroFace: hero.face,
         heroFocus: hero.focus ?? [hero.face.x, 0.5],
         heroSpan: hero.span ?? [0, 1],
+        heroSwipeAt: hero.swipeAt,
         about: asset(scenes.about),
         contact: asset(scenes.contact),
         contactAnchor: ANCHOR[scenes.contactAnchor],

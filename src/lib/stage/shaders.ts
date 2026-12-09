@@ -593,12 +593,50 @@ vec3 about(vec2 uv) {
 
 // ---- reel ----
 
-// The reel's ground: dark grey with a faint technical grid. Fine lines, a
-// heavier line every fourth, and small crosses where the heavier lines meet;
-// a little lighter toward the middle. The cells are a share of the screen's
-// height (a whole number of texels, so every line is one crisp texel), and the
-// lines are fainter where texels are larger or the cells small, so the grid
-// weighs about the same on every screen and quality step.
+// Neon on the grid. A heavy line can carry one pulse at a time: a bright head
+// that slides along the line with a tail fading behind it, and a small
+// four-point sparkle on the head. id is the line's index, a the position along
+// it and d the distance across it (CSS px), span the screen's length along the
+// line, share how many of the lines are lit on any one run. With reduced
+// motion the pulses stand still.
+vec3 gridPulse(float id, float a, float d, float span, float cell, float share, float seed) {
+  float r = h2(vec2(id, seed));
+  float t = uTime * uMotion / (7.0 + 9.0 * r) + r * 13.0;
+  float run = floor(t);
+  if (h2(vec2(id + run * 0.37, seed + 4.1)) > share) return vec3(0.0);
+  float len = (6.0 + 12.0 * h2(vec2(run, id + seed))) * cell;
+  float head = mix(-0.2 * len, span + len, fract(t));
+  // half of them run the other way
+  float along = (h2(vec2(id, run + seed)) > 0.5 ? span - a : a) - head;
+  float k = floor(h2(vec2(run + seed, id)) * 4.0);
+  vec3 col = k < 1.0 ? vec3(0.10, 0.95, 1.00) : k < 2.0 ? vec3(0.25, 0.45, 1.00)
+           : k < 3.0 ? vec3(1.00, 0.15, 0.85) : vec3(0.60, 0.30, 1.00);
+  float tail = along <= 0.0 && along > -len ? exp(along / (len * 0.42)) : 0.0;
+  float on = 1.0 - smoothstep(0.5, 1.6, d);
+  float beam = (on + 0.35 * exp(-d * d / 24.0) + 0.08 * exp(-d * d / 300.0)) * tail;
+  float arm = cell * 0.55, f = abs(along);
+  float star = on * exp(-f / arm) + (1.0 - smoothstep(0.5, 1.6, f)) * exp(-d / arm)
+             + 1.5 * exp(-(f * f + d * d) / 12.0);
+  return col * beam + (0.8 * col + 0.2) * min(star, 1.6);
+}
+
+// Chrome glints: a short bright stretch on about half the heavy lines, drifting slowly.
+float gridGlint(float id, float a, float d, float span, float cell, float seed) {
+  float r = h2(vec2(id, seed + 2.3));
+  if (r > 0.5) return 0.0;
+  float t = uTime * uMotion;
+  float x = fract(r * 9.7 + t * (0.010 + 0.03 * r)) * span;
+  float u = (a - x) / ((0.8 + 2.0 * h2(vec2(id, seed + 5.9))) * cell);
+  return (1.0 - smoothstep(0.5, 1.6, d)) * exp(-u * u) * (0.55 + 0.45 * sin(t * (0.6 + r) + r * 40.0));
+}
+
+// The reel's ground: near black with a technical grid. Fine lines, a heavier
+// line every fourth, and small crosses where the heavier lines meet; a little
+// lighter toward the middle. The cells are a share of the screen's height (a
+// whole number of texels, so every line is one crisp texel), and the lines are
+// fainter where texels are larger or the cells small, so the grid weighs about
+// the same on every screen and quality step. Neon pulses and chrome glints run
+// along the heavier lines, as on the wall behind the hero clip.
 vec3 reelBg(vec2 p) {
   vec2 px = vUv * uRes - 0.5;           // texel centres on whole numbers, from the bottom left
   float cell = max(6.0, floor(uRes.y / 36.0 + 0.5));   // about 26 px on a 945 px tall screen
@@ -615,8 +653,18 @@ vec3 reelBg(vec2 p) {
   float marks = min(1.0, crossX + crossY);
   float weight = clamp(cell * uTexel / 26.0, 0.4, 1.0) / uTexel;
   vec2 v = p * vec2(0.55, 0.85);
-  vec3 c = vec3(0.118, 0.122, 0.133) * (1.1 - 0.22 * dot(v, v));
-  return c + vec3(0.78, 0.84, 0.92) * (0.035 * minor + 0.032 * major + 0.06 * marks) * weight;
+  vec3 c = vec3(0.046, 0.049, 0.064) * (1.1 - 0.22 * dot(v, v));
+  // the heavy line each way: its index, and CSS px along and across it
+  vec2 id = floor(g * 0.25 + 0.5);
+  vec2 cp = px * uTexel, cd = dMajor * uTexel, span = uRes * uTexel;
+  float cc = cell * uTexel;
+  vec3 neon = gridPulse(id.y, cp.x, cd.y, span.x, cc, 0.5, 1.0)
+            + gridPulse(id.x, cp.y, cd.x, span.y, cc, 0.2, 7.0);
+  float glint = gridGlint(id.y, cp.x, cd.y, span.x, cc, 1.0) + gridGlint(id.x, cp.y, cd.x, span.y, cc, 7.0);
+  // one cross in five twinkles
+  float tw = step(0.78, h2(id + 2.7)) * (0.5 + 0.5 * sin(uTime * uMotion * 1.3 + h2(id) * 6.2832));
+  c += vec3(0.78, 0.84, 0.92) * (0.040 * minor + 0.075 * major + 0.26 * marks * (1.0 + 1.5 * tw)) * weight;
+  return c + vec3(0.95, 0.98, 1.0) * 0.6 * glint * weight + neon;
 }
 
 float sdRoundBox(vec2 p, vec2 b, float r) {
@@ -958,7 +1006,8 @@ void main() {
   col *= (1.0 - 0.62 * uVig * (1.0 - smoothstep(0.012, 0.085, ed.x)))
        * (1.0 - 0.42 * uVig * (1.0 - smoothstep(0.0, 0.13, ed.y)));
 
-  col += tapeNoise(gl_FragCoord.xy, uTime * uMotion, dpr) * keep;
+  // a little more grain on the hero clip, so it reads as rough as the reel's ground
+  col += tapeNoise(gl_FragCoord.xy, uTime * uMotion, dpr) * keep * (hero ? 1.4 : 1.0);
 
   // short dashes, 1 px tall, more of them inside a tear band
   float dline = floor(vUv.y * uCss.y);

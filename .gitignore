@@ -51,3 +51,6 @@ next-env.d.ts
 # original photos (full size, may carry location metadata). Only the processed
 # copies in public/images/home are deployed; see scripts/prepare-home-assets.mjs
 /assets-src/
+
+# intro sequence working files (personal photos, AI stills and takes, never commit)
+/intro-work/

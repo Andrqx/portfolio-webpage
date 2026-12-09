@@ -37,6 +37,8 @@ export type HomeProps = {
     heroFocus: [number, number];
     /** for a widened photo: where the real photo sits across the picture, 0..1 */
     heroSpan: [number, number];
+    /** for a hero clip: seconds in where the hand swipes and the page goes to the work reel */
+    heroSwipeAt?: number;
     about: string | null;
     contact: string | null;
     /** 0 bottom, 0.5 middle, 1 top */
@@ -158,6 +160,7 @@ export default function HomeStage(props: HomeProps) {
       heroFace: props.media.heroFace,
       heroFocus: props.media.heroFocus,
       heroSpan: props.media.heroSpan,
+      heroSwipeAt: props.media.heroSwipeAt,
       cards: cards.map((c) => c.art),
       aboutParagraphs,
       about: props.media.about,
@@ -166,6 +169,34 @@ export default function HomeStage(props: HomeProps) {
       dotFont,
       monoFont,
       scrollUnit: screenPx,
+    };
+
+    // The hand flick in the hero clip throws the hero off the screen: the page
+    // goes to the work reel, fast at first and easing to a stop, so it reads
+    // as thrown by the flick (the browser's own smooth scroll starts slowly).
+    // Nothing navigates, so the query string (?src=) stays. Any scroll input
+    // from the visitor takes over at once.
+    const FLING_MS = 750;
+    const FLING_STOP = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+    let flingRaf = 0;
+    const stopFling = () => {
+      cancelAnimationFrame(flingRaf);
+      flingRaf = 0;
+      FLING_STOP.forEach((e) => window.removeEventListener(e, stopFling));
+    };
+    const onSwipe = () => {
+      const unit = screenPx();
+      const from = window.scrollY;
+      if (from > unit * 0.05) return;
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const p = Math.min(1, (now - t0) / FLING_MS);
+        window.scrollTo({ top: from + (unit - from) * (1 - (1 - p) ** 4), behavior: "instant" });
+        if (p < 1) flingRaf = requestAnimationFrame(step);
+        else stopFling();
+      };
+      FLING_STOP.forEach((e) => window.addEventListener(e, stopFling, { passive: true }));
+      flingRaf = requestAnimationFrame(step);
     };
 
     let stage: Stage | null = null;
@@ -180,7 +211,7 @@ export default function HomeStage(props: HomeProps) {
     };
     const build = () => {
       try {
-        stage = new Stage(canvas, assets, onFrame, () => setReady(true));
+        stage = new Stage(canvas, assets, onFrame, () => setReady(true), onSwipe);
       } catch (err) {
         stage = null;
         showStatic(err);
@@ -213,6 +244,7 @@ export default function HomeStage(props: HomeProps) {
     canvas.addEventListener("webglcontextrestored", onRestored);
     return () => {
       window.clearTimeout(restoreTimer);
+      stopFling();
       aboutResize?.disconnect();
       canvas.removeEventListener("webglcontextlost", onLost);
       canvas.removeEventListener("webglcontextrestored", onRestored);
